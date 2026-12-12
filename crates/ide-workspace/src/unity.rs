@@ -196,4 +196,11 @@ mod tests {
         assert_eq!(info.debugger_port, None);
         assert_eq!(info.runtime, UnityRuntime::Mono);
     }
+
+    #[test]
+    fn a_folder_without_a_version_file_has_no_editor_info() {
+        let temp = tempfile::tempdir().unwrap();
+        std::fs::create_dir(temp.path().join("Assets")).unwrap();
+        assert!(editor_info(temp.path()).is_none());
+    }
 }

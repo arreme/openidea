@@ -21,6 +21,14 @@ const ipc = vi.hoisted(() => {
         { pid: 9, name: "node", commandLine: "node a.js", kind: "node", adapter: "js-debug", host: null, port: null },
       ]),
     ),
+    debugUnityProcesses: vi.fn(() =>
+      ok([
+        { pid: 42, name: "Unity Editor", commandLine: "/p", kind: "unity", adapter: "unity", host: null, port: null },
+      ]),
+    ),
+    unityEditorInfo: vi.fn(() =>
+      ok<UnityEditorInfo>({ pid: 42, version: "6000.0.0f1", runtime: "mono", debuggerPort: 56042 }),
+    ),
     debugStackTrace: vi.fn(() => ok([])),
     debugThreads: vi.fn(() => ok([])),
     debugJvmMemoryClasses: vi.fn(() => ok({ status: "unavailable", reason: { kind: "programExited" } })),
@@ -88,7 +96,7 @@ vi.mock("@/workbench/contributions", async (importOriginal) => {
 import { executeAction, getAction, isActionEnabled, registerActions } from "@/platform/actions";
 import { clearContext, setContext } from "@/platform/context";
 import { intellijMacos } from "@/platform/keymaps/intellij-macos";
-import type { DebugCapabilities, RunConfig } from "@/platform/ipc";
+import type { DebugCapabilities, RunConfig, UnityEditorInfo } from "@/platform/ipc";
 import { useProject } from "@/platform/project";
 import {
   provideNotificationService,
@@ -634,6 +642,39 @@ describe("debugger actions (IDEA parity)", () => {
     await settle();
     expect(ipc.debugAttachableProcesses).toHaveBeenCalled();
     expect(useOverlays.getState().attach?.processes?.map((p) => p.pid)).toEqual([9]);
+  });
+
+  it("attaches a Unity 7 Editor through netcoredbg by pid", async () => {
+    useProject.setState({ project: { root: "/p" } as never });
+    setContext("projectOpen", true);
+    ipc.unityEditorInfo.mockResolvedValueOnce(
+      ipc.ok<UnityEditorInfo>({ pid: 4242, version: "7000.0.0a23", runtime: "coreClr", debuggerPort: null }),
+    );
+    await executeAction("debug.attachUnity");
+    await settle();
+    expect(ipc.debugUnityProcesses).not.toHaveBeenCalled();
+    const call = ipc.debugStart.mock.calls[ipc.debugStart.mock.calls.length - 1]![0] as {
+      adapter: string;
+      extraJson: string;
+    };
+    expect(call.adapter).toBe("netcoredbg");
+    expect(JSON.parse(call.extraJson)).toMatchObject({ processId: 4242 });
+    clearContext();
+    useProject.setState({ project: null });
+  });
+
+  it("keeps the Unity 6 Mono picker", async () => {
+    useProject.setState({ project: { root: "/p" } as never });
+    setContext("projectOpen", true);
+    ipc.unityEditorInfo.mockResolvedValueOnce(
+      ipc.ok<UnityEditorInfo>({ pid: 42, version: "6000.0.0f1", runtime: "mono", debuggerPort: 56042 }),
+    );
+    await executeAction("debug.attachUnity");
+    await settle();
+    expect(ipc.debugUnityProcesses).toHaveBeenCalled();
+    expect(ipc.debugStart).not.toHaveBeenCalled();
+    clearContext();
+    useProject.setState({ project: null });
   });
 
   it("Evaluate prefills the expression at the caret, or the whole selection", async () => {

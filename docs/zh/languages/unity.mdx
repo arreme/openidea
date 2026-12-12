@@ -120,15 +120,17 @@ Unity 按名字调用 `Awake`、`Start`、`Update`、`OnCollisionEnter`、`OnVal
 
 ## 调试
 
-OpenIDEA 通过 [Unity 调试器](https://github.com/Unity-Technologies/vscode-unity-debug)（`unity-debug`）附加到正在运行的 Unity 编辑器。
+OpenIDEA 可以附加到正在运行的 Unity 编辑器。使用的适配器取决于编辑器的托管运行时：
 
-1. 在 Unity 中启用 **Editor Attaching**（位于 **External Tools**），并把编辑器切换到 **Debug Mode**。
-2. 在 OpenIDEA 中选择 **Unity 编辑器** 运行配置（每个 Unity 项目都会有）并点击 **调试**；或在 **查找操作…** 中执行 **附加到 Unity 进程**。
-3. 在弹出的列表中选择编辑器进程（列表为空时点 **刷新**），点击 **附加**。
+- **Unity 6 及更早版本** 运行在 Mono 上，OpenIDEA 使用 [Unity 调试器](https://github.com/Unity-Technologies/vscode-unity-debug)（`unity-debug`）。在 Unity 中启用 **Editor Attaching**（位于 **External Tools**），并把编辑器切换到 **Debug Mode**。在 Windows 以外的系统上还需要 [Mono](https://www.mono-project.com)，并确保 `mono` 在 `PATH` 上。
+- **Unity 7 及更新版本** 运行在 CoreCLR 上。OpenIDEA 会用 `netcoredbg` 附加到 `Library/EditorInstance.json` 中记录的编辑器进程；不涉及 Mono，也没有 Editor Attaching 设置。
 
-缺少 Unity 调试器时，弹窗会提供 **安装 Unity 调试器**，也可以在 **设置 › 语言与框架 › 语言服务器** 中安装。在 Windows 以外的系统上还需要 [Mono](https://www.mono-project.com)，并确保 `mono` 在 `PATH` 上。
+1. 在 OpenIDEA 中选择 **Unity 编辑器** 运行配置（每个 Unity 项目都会有）并点击 **调试**；或在 **查找操作…** 中执行 **附加到 Unity 进程**。
+2. Unity 6 上，在弹出的列表中选择编辑器进程（列表为空时点 **刷新**），点击 **附加**。Unity 7 上，OpenIDEA 会直接附加到正在运行的编辑器；如果编辑器未运行，请先启动它再重试。
 
-C# 脚本中的断点与其他调试会话一样工作。停止会话只会断开连接，不会关闭 Unity。列表只包含 Unity 编辑器进程，不包含 Unity Hub 和播放器构建。
+缺少 Unity 调试器时，弹窗会提供 **安装 Unity 调试器**，也可以在 **设置 › 语言与框架 › 语言服务器** 中安装。Unity 7 上缺少 `netcoredbg` 时，OpenIDEA 也会在同一位置提供安装。
+
+C# 脚本中的断点与其他调试会话一样工作。停止会话只会断开连接，不会关闭 Unity。只会附加 Unity 编辑器进程，不包含 Unity Hub 和播放器构建。
 
 ## 限制
 
