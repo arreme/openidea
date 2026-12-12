@@ -102,3 +102,8 @@ export async function attachConfig(p: AttachableProcess, root: string): Promise<
       return base(p, root, { pid: p.pid });
   }
 }
+
+/** Unity 7's Editor runs on CoreCLR: netcoredbg attaches to its process, not a debug port. */
+export function unityCoreClrAttachable(pid: number, name = "Unity Editor"): AttachableProcess {
+  return { pid, name, commandLine: "", kind: "dotnet", adapter: "netcoredbg", host: null, port: null };
+}

@@ -2912,6 +2912,7 @@ export const commands = {
 	 */
 	toolsUpdates: (request: RequestId) => typedError<ToolUpdate[], IdeError>(__TAURI_INVOKE("tools_updates", { request })),
 	undoWorkspaceEdit: (id: number) => typedError<null, IdeError>(__TAURI_INVOKE("undo_workspace_edit", { id })),
+	unityEditorInfo: () => typedError<UnityEditorInfo, IdeError>(__TAURI_INVOKE("unity_editor_info")),
 	vcsAcceptConflictSide: (paths: string[], side: ConflictSide) => typedError<null, IdeError>(__TAURI_INVOKE("vcs_accept_conflict_side", { paths, side })),
 	vcsAddToIgnore: (paths: string[], destination: IgnoreDestination) => typedError<IpcPath[], IdeError>(__TAURI_INVOKE("vcs_add_to_ignore", { paths, destination })),
 	vcsAddWorktree: (repo: string | null, path: string, commitish: string, newBranch: string | null, copyConfig: boolean | null, setup: {
@@ -20287,6 +20288,19 @@ export type UnityProjectInfo = {
 	/**  File names relative to the Unity root, in stable order. */
 	solutions: string[],
 	projects: string[],
+};
+
+/**  The Editor's managed runtime. Unity 7 replaced Mono with CoreCLR. */
+export type UnityRuntime = "mono" | "coreClr";
+
+/**  What the Unity attach action needs: the running Editor and the debugger its runtime uses. */
+export type UnityEditorInfo = {
+	/**  The Editor process, when `Library/EditorInstance.json` says it is running. */
+	pid: number | null,
+	version: string | null,
+	runtime: UnityRuntime,
+	/**  The Mono debugger port Unity advertises, when it writes one. Unused for CoreCLR. */
+	debuggerPort: number | null,
 };
 
 /**  A located engine, shown so a project without run configurations says why. */

@@ -14,7 +14,7 @@ vi.mock("../java", () => ({
   })),
 }));
 
-import { attachConfig, attachDetail, attachRows, matchesFilter } from "../attach";
+import { attachConfig, attachDetail, attachRows, matchesFilter, unityCoreClrAttachable } from "../attach";
 
 const proc = (p: Partial<AttachableProcess> & Pick<AttachableProcess, "pid" | "kind">): AttachableProcess => ({
   name: p.kind,
@@ -57,6 +57,11 @@ describe("Attach to Process popup model", () => {
       name: "Unity Editor (1234)",
       __exceptionOptions: [],
     });
+  });
+  it("attaches a Unity 7 Editor through netcoredbg by process id", async () => {
+    const launch = await attachConfig(unityCoreClrAttachable(1234), "/game");
+    expect(launch).toMatchObject({ adapter: "netcoredbg", request: "attach", program: null, cwd: "/game" });
+    expect(JSON.parse(launch.extraJson!)).toMatchObject({ processId: 1234 });
   });
   it("groups processes by debugger in IDEA's order with counts", () => {
     const rows = attachRows(list, "");

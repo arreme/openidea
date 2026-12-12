@@ -71,7 +71,7 @@ import { browserLaunch, browserLaunchConfig, browserUrl, installedDebugBrowser, 
 import { warnPinnedFlutterDevice } from "@/workbench/flutterDevices";
 import { DEVTOOLS_WINDOWS, devToolsUrl, refreshDevTools, WIDGET_PREVIEW_WINDOW } from "./flutter/devTools";
 import { debugUnsupportedReason, launchConfigFor, withEnvFiles } from "./launch";
-import { attachConfig } from "./attach";
+import { attachConfig, unityCoreClrAttachable } from "./attach";
 import {
   isTargetAttach,
   isXdebugListen,
@@ -203,6 +203,30 @@ export function runToLine(path: string, line: number) {
       tx("Run to Cursor failed"),
       resumeExecution(t.s.id, () => call(commands.debugRunTo(t.s.id, t.thread, path, line, false))),
     );
+}
+
+/**
+ * Unity 7 runs the Editor on CoreCLR, so attach netcoredbg to the pid Unity writes. Unity 6 keeps
+ * the Mono picker (`unity-debug`), which is the only path that knows the Mono soft debugger.
+ */
+async function attachUnity(config?: RunConfig): Promise<void> {
+  if (isTauri()) {
+    const info = await call(commands.unityEditorInfo()).catch(() => null);
+    if (info?.runtime === "coreClr") {
+      if (info.pid == null) {
+        notifications().notify({
+          group: "run",
+          level: "warning",
+          title: "Unity Editor is not running",
+          body: "Open the project in the Unity 7 Editor, then attach again.",
+        });
+        return;
+      }
+      await executeAction("debug.attach", { attachable: unityCoreClrAttachable(info.pid), runConfig: config });
+      return;
+    }
+  }
+  openAttachPopup("unity", config);
 }
 
 function notSupported(what: string, s: DebugSession) {
@@ -1252,7 +1276,7 @@ export function registerDebugActions(): () => void {
       icon: "debug",
       hidden: true,
       when: "projectOpen",
-      run: ({ arg }) => openAttachPopup("unity", arg as RunConfig | undefined),
+      run: ({ arg }) => void attachUnity(arg as RunConfig | undefined),
     },
     {
       id: "debug.debugInBrowser",

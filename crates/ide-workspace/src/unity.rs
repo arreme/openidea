@@ -8,6 +8,8 @@ use std::io::Read;
 use std::path::Path;
 
 pub const VERSION_FILE: &str = "ProjectSettings/ProjectVersion.txt";
+/// The running Editor's descriptor, written while it has the project open.
+pub const EDITOR_INSTANCE_FILE: &str = "Library/EditorInstance.json";
 /// Root-relative caches and build outputs, including folders not created yet.
 pub const GENERATED_DIRS: &[&str] = &["Library", "Temp", "Obj", "obj", "Logs", "Build", "Builds", "UserSettings"];
 
@@ -54,6 +56,64 @@ pub fn detect(root: &Path) -> Option<UnityProjectInfo> {
     Some(info)
 }
 
+/// The Editor's managed runtime. Unity 7 replaced Mono with CoreCLR; Unity 6 still runs Mono.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum UnityRuntime {
+    Mono,
+    CoreClr,
+}
+
+/// What the Unity attach action needs: the running Editor and the debugger its runtime uses.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct UnityEditorInfo {
+    /// The Editor process, when `Library/EditorInstance.json` says it is running.
+    pub pid: Option<u32>,
+    pub version: Option<String>,
+    pub runtime: UnityRuntime,
+    /// The Mono debugger port Unity advertises, when it writes one. Unused for CoreCLR.
+    pub debugger_port: Option<u16>,
+}
+
+/// Unity 7's editor runtime is CoreCLR; earlier editors run Mono. An unknown version stays on the
+/// path that existed before, so an unreadable version never breaks attaching to a Unity 6 Editor.
+pub fn runtime_for_version(version: Option<&str>) -> UnityRuntime {
+    let major = version
+        .and_then(|version| version.split('.').next())
+        .and_then(|major| major.parse::<u32>().ok());
+    match major {
+        Some(major) if major >= 7000 => UnityRuntime::CoreClr,
+        _ => UnityRuntime::Mono,
+    }
+}
+
+/// The running Editor's descriptor and runtime. `None` for a folder that is not a Unity project.
+pub fn editor_info(root: &Path) -> Option<UnityEditorInfo> {
+    let project = detect(root)?;
+    let version = project.editor_version;
+    let runtime = runtime_for_version(version.as_deref());
+    let (pid, debugger_port) = read_editor_instance(root).unwrap_or((None, None));
+    Some(UnityEditorInfo { pid, version, runtime, debugger_port })
+}
+
+fn read_editor_instance(root: &Path) -> Option<(Option<u32>, Option<u16>)> {
+    let file = std::fs::File::open(root.join(EDITOR_INSTANCE_FILE)).ok()?;
+    let value: serde_json::Value = serde_json::from_reader(file.take(64 * 1024)).ok()?;
+    let pid = value
+        .get("process_id")
+        .or_else(|| value.get("pid"))
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|pid| u32::try_from(pid).ok());
+    let port = value
+        .get("debugger_port")
+        .or_else(|| value.get("debuggerPort"))
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|port| u16::try_from(port).ok())
+        .filter(|port| *port != 0);
+    Some((pid, port))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -90,5 +150,50 @@ mod tests {
         std::fs::write(temp.path().join("App.csproj"), "").unwrap();
         std::fs::create_dir(temp.path().join("Assets")).unwrap();
         assert!(detect(temp.path()).is_none());
+    }
+
+    #[test]
+    fn unity_7_editors_run_coreclr_and_older_ones_run_mono() {
+        assert_eq!(runtime_for_version(Some("7000.0.0a23")), UnityRuntime::CoreClr);
+        assert_eq!(runtime_for_version(Some("7000.0.0")), UnityRuntime::CoreClr);
+        assert_eq!(runtime_for_version(Some("6000.7.0f1")), UnityRuntime::Mono);
+        assert_eq!(runtime_for_version(Some("2022.3.62f1")), UnityRuntime::Mono);
+        assert_eq!(runtime_for_version(Some("not a version")), UnityRuntime::Mono);
+        assert_eq!(runtime_for_version(None), UnityRuntime::Mono);
+    }
+
+    #[test]
+    fn reads_the_running_editor_descriptor() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        std::fs::create_dir(root.join("Assets")).unwrap();
+        std::fs::create_dir(root.join("ProjectSettings")).unwrap();
+        std::fs::write(root.join(VERSION_FILE), "m_EditorVersion: 7000.0.0a23\n").unwrap();
+        std::fs::create_dir_all(root.join("Library")).unwrap();
+        std::fs::write(
+            root.join(EDITOR_INSTANCE_FILE),
+            r#"{"process_id": 4242, "debugger_port": 56042, "version": "7000.0.0a23"}"#,
+        )
+        .unwrap();
+
+        let info = editor_info(root).unwrap();
+        assert_eq!(info.pid, Some(4242));
+        assert_eq!(info.debugger_port, Some(56042));
+        assert_eq!(info.runtime, UnityRuntime::CoreClr);
+        assert_eq!(info.version.as_deref(), Some("7000.0.0a23"));
+    }
+
+    #[test]
+    fn a_closed_editor_still_reports_the_runtime() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        std::fs::create_dir(root.join("Assets")).unwrap();
+        std::fs::create_dir(root.join("ProjectSettings")).unwrap();
+        std::fs::write(root.join(VERSION_FILE), "m_EditorVersion: 6000.7.0f1\n").unwrap();
+
+        let info = editor_info(root).unwrap();
+        assert_eq!(info.pid, None);
+        assert_eq!(info.debugger_port, None);
+        assert_eq!(info.runtime, UnityRuntime::Mono);
     }
 }

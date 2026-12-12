@@ -120,15 +120,17 @@ If Unity messages are greyed out, search a generated `.csproj` for `Microsoft.Un
 
 ## Debugging
 
-OpenIDEA attaches to a running Unity Editor with the [Unity debugger](https://github.com/Unity-Technologies/vscode-unity-debug) (`unity-debug`).
+OpenIDEA attaches to a running Unity Editor. The adapter depends on the Editor's managed runtime:
 
-1. In Unity, enable **Editor Attaching** (in **External Tools**) and switch the editor to **Debug Mode**.
-2. In OpenIDEA, choose the **Unity Editor** run configuration, which appears in every Unity project, and click **Debug**. Or run **Attach to Unity Process** from **Find Action…**.
-3. Pick the editor process in the list that opens (**Refresh** if it is empty) and click **Attach**.
+- **Unity 6 and earlier** run on Mono. OpenIDEA uses the [Unity debugger](https://github.com/Unity-Technologies/vscode-unity-debug) (`unity-debug`). In Unity, enable **Editor Attaching** (in **External Tools**) and switch the editor to **Debug Mode**. Outside Windows it needs [Mono](https://www.mono-project.com) with `mono` on `PATH`.
+- **Unity 7 and later** run on CoreCLR. OpenIDEA attaches `netcoredbg` to the Editor process whose id is in `Library/EditorInstance.json`; Mono is not involved and there is no Editor Attaching setting.
 
-If the Unity debugger is missing, the popup offers **Install Unity Debugger**; you can also install it in **Settings › Languages & Frameworks › Language Servers**. Outside Windows it needs [Mono](https://www.mono-project.com) with `mono` on `PATH`.
+1. In OpenIDEA, choose the **Unity Editor** run configuration, which appears in every Unity project, and click **Debug**. Or run **Attach to Unity Process** from **Find Action…**.
+2. On Unity 6, pick the editor process in the list that opens (**Refresh** if it is empty) and click **Attach**. On Unity 7, OpenIDEA attaches to the running Editor directly; if it is not running, start it and attach again.
 
-Breakpoints in your C# scripts work as in any other debug session. Stopping the session disconnects without closing Unity. Only Unity Editor processes are listed; Unity Hub and player builds are not.
+If the Unity debugger is missing, the popup offers **Install Unity Debugger**; you can also install it in **Settings › Languages & Frameworks › Language Servers**. If `netcoredbg` is missing on Unity 7, OpenIDEA offers to install it in the same place.
+
+Breakpoints in your C# scripts work as in any other debug session. Stopping the session disconnects without closing Unity. Only Unity Editor processes are attached to; Unity Hub and player builds are not.
 
 ## Limitations
 
