@@ -1015,16 +1015,6 @@ pub async fn debug_unity_processes(host: &Host, window: &str) -> IdeResult<Vec<a
     unity::editors(command, project.root.clone()).await
 }
 
-/// The running Editor and the debugger its runtime uses. Unity 7 runs on CoreCLR (`netcoredbg`);
-/// Unity 6 runs on Mono (`unity-debug`).
-#[command(trust = trusted)]
-pub async fn unity_editor_info(host: &Host, window: &str) -> IdeResult<ide_workspace::unity::UnityEditorInfo> {
-    host.require_trust(window)?;
-    let project = host.project(window)?;
-    ide_workspace::unity::editor_info(&project.root)
-        .ok_or_else(|| ide_core::IdeError::invalid("Open a Unity project before attaching to the Editor"))
-}
-
 /// Remote JVM Debug in listen mode: waits (cancellable through `request`) for the remote
 /// JVM to connect to `host:port`; returns the loopback port java-debug attaches to.
 #[command(trust = trusted)]
@@ -1535,6 +1525,5 @@ ide_command::domain!(
     debug_stop,
     debug_threads,
     debug_unity_processes,
-    unity_editor_info,
     debug_variables,
 );

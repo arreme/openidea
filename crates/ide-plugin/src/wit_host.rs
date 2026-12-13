@@ -2869,8 +2869,12 @@ impl From<views::TabPlacement> for crate::TabPlacement {
     fn from(placement: views::TabPlacement) -> Self {
         match placement {
             views::TabPlacement::Active => Self::Active,
+            views::TabPlacement::SplitLeft => Self::SplitLeft,
             views::TabPlacement::SplitRight => Self::SplitRight,
             views::TabPlacement::SplitBottom => Self::SplitBottom,
+            views::TabPlacement::BesideLeft => Self::BesideLeft,
+            views::TabPlacement::BesideRight => Self::BesideRight,
+            views::TabPlacement::BesideBottom => Self::BesideBottom,
         }
     }
 }
@@ -3259,6 +3263,33 @@ impl fs::Host for StoreData {
 
     fn stat(&mut self, path: String) -> Fallible<workspace::FileStat> {
         Ok(self.granted_file(&path).and_then(|real| file_stat(&real, &path)))
+    }
+
+    fn read_range(&mut self, path: String, offset: u64, max: u32) -> Fallible<fs::ByteRange> {
+        use std::io::{Error, ErrorKind, Read, Seek, SeekFrom};
+
+        let real = match self.granted_file(&path) {
+            Ok(real) => real,
+            Err(e) => return Ok(Err(e)),
+        };
+        let read = std::fs::metadata(&real).and_then(|meta| {
+            if !meta.is_file() {
+                return Err(Error::new(ErrorKind::InvalidInput, "not a file"));
+            }
+            let mut file = std::fs::File::open(real)?;
+            let size = file.metadata()?.len();
+            let offset = offset.min(size);
+            let len = u64::from(max).min(sandbox::MAX_READ_BYTES).min(size - offset);
+            file.seek(SeekFrom::Start(offset))?;
+            let mut data = Vec::with_capacity(len as usize);
+            file.take(len).read_to_end(&mut data)?;
+            Ok(fs::ByteRange { offset, data, size })
+        });
+        Ok(read.map_err(|e| match e.kind() {
+            ErrorKind::InvalidInput => wit::Error::Invalid(format!("{path}: {e}")),
+            ErrorKind::NotFound => wit::Error::NotFound(format!("{path}: no such file")),
+            _ => wit::Error::Failed(format!("{path}: {e}")),
+        }))
     }
 
     fn read_dir(&mut self, path: String) -> Fallible<Vec<fs::DirEntry>> {

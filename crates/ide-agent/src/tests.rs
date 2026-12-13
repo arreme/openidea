@@ -6728,6 +6728,76 @@ async fn the_last_turn_of_a_task_spans_nested_repositories() {
     mgr.shutdown();
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn selected_rollback_checks_linked_parents_before_putting_any_file_back() {
+    use std::os::unix::fs::symlink;
+    let repo = Checkout::new(Eol::Lf);
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::create_dir(repo.dir.join("sub")).unwrap();
+    repo.write("a.txt", "original\n");
+    repo.write("sub/c.txt", "inside\n");
+    repo.commit("init");
+    let (mgr, task) = repo.task().await;
+    repo.write("a.txt", "edited\n");
+    std::fs::remove_dir_all(repo.dir.join("sub")).unwrap();
+    symlink(outside.path(), repo.dir.join("sub")).unwrap();
+
+    let selected = Some(vec!["a.txt".into(), "sub/c.txt".into()]);
+    mgr.rollback_changes(&task.id, selected, AgentChangesView::SinceStart).await.unwrap_err();
+    assert_eq!(repo.read("a.txt"), "edited\n");
+    assert!(!outside.path().join("c.txt").exists());
+
+    mgr.rollback_changes(&task.id, None, AgentChangesView::SinceStart).await.unwrap();
+    assert_eq!(repo.read("a.txt"), "original\n");
+    assert_eq!(repo.read("sub/c.txt"), "inside\n");
+    assert!(!outside.path().join("c.txt").exists());
+    mgr.shutdown();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn rolling_back_a_task_puts_links_back_without_writing_through_them() {
+    use std::os::unix::fs::symlink;
+    for view in [AgentChangesView::SinceStart, AgentChangesView::LastTurn] {
+        let repo = Checkout::new(Eol::Lf);
+        repo.write("a.txt", "a\n");
+        repo.write("b.txt", "b\n");
+        symlink("a.txt", repo.dir.join("link")).unwrap();
+        symlink("a.txt", repo.dir.join("gone")).unwrap();
+        repo.commit("init");
+        // The user's own retargeting, before the task.
+        std::fs::remove_file(repo.dir.join("link")).unwrap();
+        symlink("b.txt", repo.dir.join("link")).unwrap();
+        let mgr = manager(&repo.dir, Arc::new(FakeAgent::default()));
+        let task = mgr
+            .create(NewAgentTask {
+                prompt: text("Hello"),
+                provider: "claude".into(),
+                isolation: Isolation::Local,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        one_turn(&mgr, &task.id, None, || {
+            for link in ["link", "gone"] {
+                std::fs::remove_file(repo.dir.join(link)).unwrap();
+            }
+            symlink("nowhere", repo.dir.join("link")).unwrap();
+        })
+        .await;
+
+        mgr.rollback_changes(&task.id, None, view).await.unwrap();
+
+        for (link, target) in [("link", "b.txt"), ("gone", "a.txt")] {
+            assert_eq!(std::fs::read_link(repo.dir.join(link)).unwrap(), Path::new(target), "{view:?} {link}");
+        }
+        for (file, held) in [("a.txt", "a\n"), ("b.txt", "b\n")] {
+            assert_eq!(std::fs::read_to_string(repo.dir.join(file)).unwrap(), held, "{view:?} {file}");
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_last_turn_lists_and_rolls_back_only_its_own_changes() {
     use ide_vcs::ChangeKind::{Added, Deleted, Modified};
@@ -10709,4 +10779,53 @@ async fn acp_client_approval_returns_when_model_stops_offering_native_bypass() {
         after.config,
     );
     mgr.shutdown();
+}
+
+#[tokio::test]
+async fn restoring_tasks_does_not_read_provider_secrets() {
+    #[derive(Default)]
+    struct Reads(std::sync::atomic::AtomicUsize);
+    impl EnvSecrets for Reads {
+        fn get(&self, _: &str) -> Option<String> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Some("resolved".into())
+        }
+        fn set(&self, _: &str, _: &str) -> IdeResult<()> {
+            unreachable!()
+        }
+        fn delete(&self, _: &str) {
+            unreachable!()
+        }
+        fn keys(&self, _: &str) -> Vec<String> {
+            vec![]
+        }
+    }
+
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let agent = Arc::new(FakeAgent::default());
+    let mgr = manager(dir, agent.clone());
+    let task = idle_task(&mgr, "saved").await;
+    shut_down(&mgr, &agent).await;
+    let agents = dir.join("agents");
+    provider::set_builtin_env(&agents, None, "claude", [("EXAMPLE".into(), String::new())].into()).unwrap();
+    let reads = Arc::new(Reads::default());
+    let restored = AgentManager::new(
+        AgentPaths {
+            project_root: dir.to_path_buf(),
+            store_dir: dir.join("store"),
+            worktrees_dir: dir.join("worktrees"),
+            models_file: dir.join("models.json"),
+            cli_dir: dir.join("agent-cli"),
+            custom_agents_dir: Some(agents),
+            home_dir: Some(dir.to_path_buf()),
+            env_secrets: Some(reads.clone()),
+            catalogs: Arc::default(),
+        },
+        tokio::runtime::Handle::current(),
+    );
+    assert!(restored.has_task(&task.id));
+    assert!(restored.has_provider("claude"));
+    assert_eq!(reads.0.load(std::sync::atomic::Ordering::Relaxed), 0);
+    assert!(restored.shared.spec("claude").unwrap().env.contains(&("EXAMPLE".into(), "resolved".into())));
 }

@@ -44,6 +44,7 @@ mod server;
 mod source_actions;
 mod spring_aop;
 mod spring_beans;
+mod spring_events;
 mod switch_source_header;
 mod tcp;
 mod text;
@@ -1128,11 +1129,12 @@ impl LspManager {
                     .or_else(|| launch::find_root(&project, path, &cfg.root_markers))
                     .map(|root| self.java_analyzer_route(cfg, root, &project))
                     .unwrap_or_else(|| {
-                        // Outside the project (library sources, …): reuse a running instance.
+                        // A configuration probe can register a root without starting it. Opening
+                        // library sources should reuse a live module before importing that root.
                         servers
                             .iter()
                             .filter(|s| s.name == cfg.name)
-                            .min_by_key(|s| s.root != self.project_root)
+                            .min_by_key(|s| (!s.is_starting() && s.running().is_none(), s.root != self.project_root))
                             .map(|s| (s.root.clone(), s.java_workspace_folders.clone()))
                             .unwrap_or_else(|| (self.project_root.clone(), None))
                     })

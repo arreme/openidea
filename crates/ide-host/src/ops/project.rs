@@ -106,6 +106,14 @@ pub fn project_current(host: &Host, window: &str) -> Option<ProjectInfo> {
     host.project(window).ok().filter(|p| !p.light).map(|p| info(&p))
 }
 
+/// Whether another window (a desktop window, a paired phone) shows this window's project too:
+/// leaving it then stops none of its processes or agent tasks.
+#[command(trust = always)]
+pub fn project_shared(host: &Host, window: &str) -> bool {
+    let owner = host.owner_window(window);
+    host.project(window).is_ok_and(|p| p.views.windows().iter().any(|w| w != owner))
+}
+
 #[command(trust = always, desktop_body = spawn)]
 pub fn close_project(host: &Host, window: &str) {
     host.close_project(window);
@@ -607,23 +615,30 @@ pub fn set_settings(
     }
     let roots_changed = key == "projectStructure"
         || key.starts_with("projectStructure.")
+        || "languages.java.maven.autoDiscover".starts_with(key)
         || "languages.java.maven.unlinkedProjects".starts_with(key)
         || "languages.java.maven.linkedProjects".starts_with(key)
         || "languages.java.gradle.linkedProjects".starts_with(key);
     // Content roots and excludes (files.exclude, ignored names, excluded folders) reach the
     // index and the watchers without reopening the project (the rescan runs in the background).
     if roots_changed || key == "files" || key.starts_with("files.") {
-        let mut affected = affected();
-        // A workspace open in another window may hold this project: its excluded folders apply there.
-        if roots_changed
-            && project_scope
-            && let Some(own) = &current
-        {
-            affected.extend(host.projects().into_iter().filter(|p| p.member_excludes.read().contains_key(&own.root)));
-        }
+        let affected = affected();
+        // A workspace open in another window may hold this project: its excluded folders apply there,
+        // and that window hears of it only through this event (as when a member is attached).
+        let holders: Vec<_> = match &current {
+            Some(own) if roots_changed && project_scope => {
+                host.projects().into_iter().filter(|p| p.member_excludes.read().contains_key(&own.root)).collect()
+            }
+            _ => Vec::new(),
+        };
         host.runtime.spawn_blocking(move || {
             for project in affected {
                 project.refresh_index_scope();
+            }
+            for project in holders {
+                project.invalidate_scans();
+                project.refresh_index_scope();
+                project.sink.emit(IdeEvent::ProjectRootsChanged { root: project.root.clone().into() });
             }
         });
     }
@@ -738,6 +753,7 @@ ide_command::domain!(
     open_project,
     project_current,
     project_roots,
+    project_shared,
     project_trust_list,
     project_trust_remove_location,
     project_trust_set,
